@@ -5,8 +5,9 @@ A WebView wrapper around **https://thirai.uk/androidtv/** with TV remote support
 - Black loading screen with the Thirai logo (min 1.8s), fades into the site
 - D-pad / OK navigation handled by the WebView; page receives the arrow-key events
 - Media keys (play/pause/FF/rewind) control the page's `<video>` (±10s)
-- Back: closes fullscreen video → calls `window.onTvBack()` if your page defines it
+- Back: closes fullscreen video → calls the site's `window.thiraiBack()` (or `window.onTvBack()`)
   (return `true` if handled) → browser history → press Back twice to exit
+- Pressing OK on a focused text field (e.g. Search) opens the on-screen keyboard
 - Offline page with a focused "Try again" button
 - Leanback launcher + TV banner, works on Fire TV (Fire OS 5+) and Android TV
 - Screen stays awake; video pauses when you leave the app

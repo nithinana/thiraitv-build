@@ -11,6 +11,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -27,6 +29,17 @@ class MainActivity : Activity() {
         private const val MIN_SPLASH_MS = 1800L      // logo is always shown at least this long
         private const val MAX_SPLASH_MS = 15000L     // never get stuck on the splash
         private const val SEEK_SECONDS = 10
+
+        // Tells the app when a text field in the page has focus.
+        private const val FOCUS_TRACKER_JS = """
+            (function(){
+              if(window.__ttvFocus||!window.ThiraiTV)return; window.__ttvFocus=1;
+              function isText(e){return e&&e.tagName==='INPUT'&&/^(text|search|email|url|tel|password|number)?$/i.test(e.type||'');}
+              document.addEventListener('focusin',function(e){ThiraiTV.inputFocus(isText(e.target));},true);
+              document.addEventListener('focusout',function(){ThiraiTV.inputFocus(false);},true);
+              ThiraiTV.inputFocus(isText(document.activeElement));
+            })();
+        """
     }
 
     private lateinit var root: FrameLayout
@@ -38,6 +51,10 @@ class MainActivity : Activity() {
     private var splashScheduled = false
     private var onErrorPage = false
     private var lastBackPress = 0L
+
+    // Text-field focus tracking (so OK on a search box can open the on-screen keyboard)
+    @Volatile private var inputFocused = false
+    @Volatile private var lastOkPress = 0L
 
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -67,12 +84,25 @@ class MainActivity : Activity() {
             userAgentString = "$userAgentString ThiraiTV/1.0 AndroidTV"
         }
 
+        webView.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun inputFocus(focused: Boolean) {
+                inputFocused = focused
+                // The site moves focus into the search box when you press OK on the search tab,
+                // so open the keyboard right away in that case.
+                if (focused && SystemClock.uptimeMillis() - lastOkPress < 700) {
+                    handler.post { showKeyboard() }
+                }
+            }
+        }, "ThiraiTV")
+
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 if (url.startsWith("http")) onErrorPage = false
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript(FOCUS_TRACKER_JS, null)
                 dismissSplash()
             }
 
@@ -185,7 +215,22 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun showKeyboard() {
+        webView.requestFocus()
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(webView, InputMethodManager.SHOW_FORCED)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // OK / select pressed while a text field is focused: open the on-screen keyboard.
+        // (Keys reach us only when the keyboard is NOT showing - the IME swallows them otherwise.)
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+            if (event.action == KeyEvent.ACTION_DOWN) lastOkPress = SystemClock.uptimeMillis()
+            if (inputFocused) {
+                if (event.action == KeyEvent.ACTION_UP) showKeyboard()
+                return true
+            }
+        }
         val js = when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "if(v.paused){v.play()}else{v.pause()}"
             KeyEvent.KEYCODE_MEDIA_PLAY -> "v.play()"
@@ -208,15 +253,19 @@ class MainActivity : Activity() {
             webView.webChromeClient?.onHideCustomView()
             return
         }
-        // 2) Let the site handle Back if it defines window.onTvBack() returning true
+        // 2) Let the site handle Back first (it closes pages/layers and returns to Home).
+        //    The site exposes window.thiraiBack(); window.onTvBack() is also supported.
         webView.evaluateJavascript(
-            "(typeof window.onTvBack==='function')?!!window.onTvBack():false"
+            "(function(){try{" +
+            "if(typeof window.onTvBack==='function')return !!window.onTvBack();" +
+            "if(typeof window.thiraiBack==='function')return !!window.thiraiBack();" +
+            "}catch(e){}return false;})()"
         ) { handled ->
             if (handled == "true") return@evaluateJavascript
             if (webView.canGoBack() && !onErrorPage) {
                 webView.goBack()
             } else {
-                // 3) At the root: press Back twice to exit
+                // 3) At Home with nothing left to close: press Back twice to exit
                 val now = SystemClock.uptimeMillis()
                 if (now - lastBackPress < 2000) {
                     finish()
