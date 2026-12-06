@@ -30,9 +30,15 @@ for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
   $IM "$B/icon.png" -background none -resize "${s}x${s}" -gravity center -extent "${s}x${s}" "$RES/mipmap-$d/ic_launcher.png"
 done
 
-# TV home-screen banner (320x180): icon centred on black
+# TV home-screen banner. If you drop your own artwork at branding/banner.png (16:9, e.g. 640x360)
+# it is used as-is; otherwise a 320x180 banner is built from the icon centred on black.
 mkdir -p "$RES/drawable-nodpi"
-$IM -size 320x180 xc:black \( "$B/banner-icon.png" -background none -resize 120x120 \) -gravity center -composite "$RES/drawable-nodpi/banner.png"
+if [ -s "$B/banner.png" ]; then
+  echo "Using custom banner art: $B/banner.png"
+  $IM "$B/banner.png" -resize 640x360! "$RES/drawable-nodpi/banner.png"
+else
+  $IM -size 320x180 xc:black \( "$B/banner-icon.png" -background none -resize 120x120 \) -gravity center -composite "$RES/drawable-nodpi/banner.png"
+fi
 
 # Loading-screen logo (white wordmark on the black backdrop)
 $IM "$B/logo-white.png" -resize '1200x1200>' "$RES/drawable-nodpi/thirai_logo.png"
